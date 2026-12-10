@@ -1,124 +1,95 @@
-
 <!doctype html>
+
 <html lang="en">
+
 <head>
+
 <meta charset="utf-8">
+
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Job tracker</title>
+
+<title>Production dashboard</title>
+
 <style>
-:root{--bg:#e9ebee;--card:#fff;--ink:#17181a;--mute:#5d636b;--line:#cdd1d6;--orange:#e87500;--done:#18794e;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--bg:#121314;--card:#1e2022;--ink:#f2f3f4;--mute:#a2a8af;--line:#383c41;--done:#4cc38a;color-scheme:dark}}
+
+:root{--bg:#f3f5f7;--card:#fff;--ink:#16202b;--mute:#5b6876;--line:#dde2e8;--accent:#2457d6;--done:#157a4c;--warn:#9a5b00;--bad:#c02b2b;color-scheme:light}
+
+@media(prefers-color-scheme:dark){:root{--bg:#0f141a;--card:#18202a;--ink:#edf1f5;--mute:#9aa7b5;--line:#2b3644;--accent:#7aa2ff;--done:#4cc38a;--warn:#f0b445;--bad:#ff7b72;color-scheme:dark}}
+
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Arial Narrow","Roboto Condensed",system-ui,sans-serif}
-main{max-width:780px;margin:auto;padding:12px}
-header{background:#17181a;color:#fff;border-bottom:8px solid var(--orange);padding:16px}
-h1{margin:0;font-size:clamp(34px,10vw,64px);line-height:1}
-#now{font-size:24px;font-weight:700;margin-top:8px}
-#conn{float:right;font-size:14px}
-select,input,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:4px;min-height:40px;padding:4px 10px}
-button{cursor:pointer;font-weight:700}
-.flags{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
-.flags button.on{border-color:var(--done);color:var(--done)}
-details{background:var(--card);border-left:8px solid var(--line);margin-bottom:6px}
-details.active{border-color:var(--orange)}
-details.complete{border-color:var(--done)}
-summary{cursor:pointer;padding:12px;display:grid;grid-template-columns:1fr auto;gap:6px;font-size:20px;font-weight:700}
-progress{grid-column:1/-1;width:100%;height:10px;accent-color:var(--orange)}
-.complete progress{accent-color:var(--done)}
-.row{display:grid;grid-template-columns:40px 1fr 70px auto auto;gap:6px;align-items:center;padding:6px 12px;border-top:1px solid var(--line)}
-.row input{width:100%}
-small{color:var(--mute)}
+
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+
+main{max-width:1100px;margin:auto;padding:16px;display:grid;gap:16px}
+
+header{display:flex;justify-content:space-between;align-items:center}
+
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 8px}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+
+#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+
+#stats b{display:block;font-size:28px}#stats span,small,#conn{color:var(--mute)}
+
+.alert{border-left:4px solid var(--warn);padding:4px 10px;margin-top:6px;cursor:pointer}
+
+.alert.bad{border-color:var(--bad)}
+
+.cols{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}
+
+.job{padding:10px;border-radius:8px;border:1px solid transparent;cursor:pointer}
+
+.job.sel{border-color:var(--accent)}
+
+progress{width:100%;height:8px;accent-color:var(--accent)}
+
+.scroll{overflow-x:auto}
+
+table{width:100%;border-collapse:collapse}
+
+th,td{padding:8px 4px;border-bottom:1px solid var(--line);text-align:center}
+
+th:first-child,td:first-child{text-align:left}
+
+td.ok{background:color-mix(in srgb,var(--done) 15%,transparent)}
+
+input[type=checkbox]{width:24px;height:24px;accent-color:var(--done);cursor:pointer;vertical-align:middle}
+
+.flags{display:flex;flex-wrap:wrap;gap:18px;margin:10px 0}
+
+.flags label{display:flex;gap:8px;align-items:center}
+
+#error{color:var(--bad);font-weight:600}
+
+.count{display:block;margin:4px auto 0;padding:4px;border:0;background:none;color:var(--mute);font:inherit;font-size:13px;text-decoration:underline dotted;cursor:pointer}
+
+td input[type=number]{display:block;width:64px;margin:4px auto 0;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--accent);border-radius:6px;padding:4px}
+
+@media(max-width:720px){.cols{grid-template-columns:1fr}#stats{grid-template-columns:1fr 1fr}}
+
 </style>
+
 </head>
+
 <body>
-<header><span id="conn">Connecting</span><h1 id="po"></h1><div id="name"></div><div id="now"></div></header>
+
 <main>
-  <div class="flags"><select id="jobs" aria-label="PO number"></select><button id="sample_approved"></button><button id="ship_info_received"></button></div>
-  <div id="stages"></div>
-  <small>Open a stage, enter the pieces you finished, then press Add. A negative number fixes a mistake.</small>
+
+  <header><h1>Production dashboard</h1><span id="conn" role="status">Connecting</span></header>
+
+  <div id="error" role="alert"></div>
+
+  <section id="stats"></section>
+
+  <section class="card"><h2>Alerts</h2><div id="alerts"></div></section>
+
+  <div class="cols"><section class="card"><h2>Jobs</h2><div id="list"></div></section><section class="card" id="detail"></section></div>
+
 </main>
+
 <script src="/supabase.js"></script>
+
 <script src="/config.js"></script>
-<script>
-const db = supabase.createClient(CONFIG.url, CONFIG.key);
-const $ = id => document.getElementById(id);
-const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: cls ?? '' });
-const flags = { sample_approved: ['Sample approved', 'Sample not approved'], ship_info_received: ['Split-ship info received', 'Waiting on split-ship info'] };
-let po = new URLSearchParams(location.search).get('po'), job, built = '';
 
-async function load() {
-  const jobs = await db.from('jobs').select().order('created_at', { ascending: false });
-  if (jobs.error) return $('now').textContent = 'Could not load: ' + jobs.error.message;
-  job = jobs.data.find(j => j.po === po) || jobs.data[0];
-  if (!job) return $('now').textContent = 'No jobs yet. Add one with create_job.';
-  po = job.po;
-  const rows = await db.from('progress').select().eq('po', po).order('stage_order').order('size_order');
-  if (rows.error) return $('now').textContent = 'Could not load: ' + rows.error.message;
-  $('jobs').replaceChildren(...jobs.data.map(j => new Option('PO ' + j.po, j.po, false, j.po === po)));
-  render(rows.data);
-}
 
-async function call(fn, args) {
-  const { error } = await db.rpc(fn, args);
-  if (error) alert('Not saved: ' + error.message);
-  load();
-}
-
-// Build inputs once per job so a live update never wipes what someone is typing.
-function build(rows) {
-  built = po;
-  const boxes = {};
-  for (const r of rows) {
-    if (!boxes[r.stage]) {
-      const d = el('details'); d.dataset.stage = r.stage;
-      const s = el('summary'); s.append(el('span', r.stage), el('span'), el('progress'));
-      d.append(s); boxes[r.stage] = d;
-    }
-    const row = el('div', '', 'row'); row.dataset.size = r.size;
-    const input = el('input'); input.type = 'number'; input.inputMode = 'text'; input.placeholder = 'Qty'; input.ariaLabel = `${r.stage} ${r.size} quantity`;
-    const send = n => n && call('add_count', { p_po: r.po, p_stage: r.stage, p_size: r.size, p_delta: n });
-    const add = el('button', 'Add'); add.onclick = () => { send(parseInt(input.value, 10)); input.value = ''; };
-    const all = el('button', 'All'); all.onclick = () => confirm(`Mark all ${r.size} done for ${r.stage}?`) && send(r.ordered);
-    row.append(el('b', r.size), el('span'), input, add, all);
-    boxes[r.stage].append(row);
-  }
-  $('stages').replaceChildren(...Object.values(boxes));
-}
-
-function render(rows) {
-  if (built !== po) build(rows);
-  $('po').textContent = 'PO ' + po;
-  $('name').textContent = job.name + (job.due ? `, ship date ${job.due}` : '');
-  const active = [];
-  let complete = true;
-  for (const d of $('stages').children) {
-    const set = rows.filter(r => r.stage === d.dataset.stage);
-    const done = set.reduce((a, r) => a + r.done, 0), total = set.reduce((a, r) => a + r.ordered, 0);
-    if (done < total) complete = false;
-    if (done && done < total) active.push(d.dataset.stage);
-    d.className = done === total ? 'complete' : done ? 'active' : '';
-    const [, count, bar] = d.firstChild.children;
-    count.textContent = `${done} / ${total}`; bar.max = total; bar.value = done;
-    for (const r of set) d.querySelector(`[data-size="${r.size}"] span`).textContent = `${r.done} of ${r.ordered}`;
-  }
-  const next = [...$('stages').children].find(d => d.className !== 'complete');
-  $('now').textContent = complete ? 'Shipped complete' : active.length ? 'In progress: ' + active.join(', ') : 'Waiting to start: ' + next.dataset.stage;
-  for (const [key, [yes, no]] of Object.entries(flags)) {
-    $(key).textContent = job[key] ? yes : no;
-    $(key).className = job[key] ? 'on' : '';
-    $(key).onclick = () => confirm(`Change to "${job[key] ? no : yes}"?`) && call('set_flag', { p_po: po, p_flag: key, p_value: !job[key] });
-  }
-}
-
-$('jobs').onchange = e => { po = e.target.value; history.replaceState(null, '', '?po=' + encodeURIComponent(po)); load(); };
-db.channel('floor')
-  .on('postgres_changes', { event: '*', schema: 'public', table: 'jobs' }, load)
-  .on('postgres_changes', { event: '*', schema: 'public', table: 'progress' }, load)
-  .subscribe(status => {
-    $('conn').textContent = status === 'SUBSCRIBED' ? 'Live' : 'Offline, reconnecting';
-    if (status === 'SUBSCRIBED') load();
-  });
-load();
-</script>
-</body>
-</html>
