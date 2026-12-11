@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises'; 
 
 const { SUPABASE_URL, SUPABASE_ANON_KEY, PORT = 3000 } = process.env;
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
