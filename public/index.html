@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Production dashboard</title>
+<style>
+:root{--bg:#f3f5f7;--card:#fff;--ink:#16202b;--mute:#5b6876;--line:#dde2e8;--accent:#2457d6;--done:#157a4c;--warn:#9a5b00;--bad:#c02b2b;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f141a;--card:#18202a;--ink:#edf1f5;--mute:#9aa7b5;--line:#2b3644;--accent:#7aa2ff;--done:#4cc38a;--warn:#f0b445;--bad:#ff7b72;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1100px;margin:auto;padding:16px;display:grid;gap:16px}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+#stats b{display:block;font-size:28px}#stats span,small,#conn{color:var(--mute)}
+.alert{border-left:4px solid var(--warn);padding:4px 10px;margin-top:6px;cursor:pointer}
+.alert.bad{border-color:var(--bad)}
+.cols{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}
+.job{padding:10px;border-radius:8px;border:1px solid transparent;cursor:pointer}
+.job.sel{border-color:var(--accent)}
+progress{width:100%;height:8px;accent-color:var(--accent)}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 4px;border-bottom:1px solid var(--line);text-align:center}
+th:first-child,td:first-child{text-align:left}
+td.ok{background:color-mix(in srgb,var(--done) 15%,transparent)}
+input[type=checkbox]{width:24px;height:24px;accent-color:var(--done);cursor:pointer;vertical-align:middle}
+.flags{display:flex;flex-wrap:wrap;gap:18px;margin:10px 0}
+.flags label{display:flex;gap:8px;align-items:center}
+#error{color:var(--bad);font-weight:600}
+.count{display:block;margin:4px auto 0;padding:4px;border:0;background:none;color:var(--mute);font:inherit;font-size:13px;text-decoration:underline dotted;cursor:pointer}
+td input[type=number]{display:block;width:64px;margin:4px auto 0;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--accent);border-radius:6px;padding:4px}
+@media(max-width:720px){.cols{grid-template-columns:1fr}#stats{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Production dashboard</h1><span id="conn" role="status">Connecting</span></header>
+  <div id="error" role="alert"></div>
+  <section id="stats"></section>
+  <section class="card"><h2>Alerts</h2><div id="alerts"></div></section>
+  <div class="cols"><section class="card"><h2>Jobs</h2><div id="list"></div></section><section class="card" id="detail"></section></div>
+</main>
+<script src="/supabase.js"></script>
+<script src="/config.js"></script>
+<script>
+const db = supabase.createClient(CONFIG.url, CONFIG.key);
+const $ = id => document.getElementById(id);
+const el = (tag, text = '', cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+const sum = (rows, k) => rows.reduce((a, r) => a + r[k], 0);
+let selected = new URLSearchParams(location.search).get('po'), jobs = [], rows = [], latest = 0, editing = false;
+
+async function load() {
+  const run = ++latest;
+  const j = await db.from('jobs').select().order('due');
+  const all = [];
+  let error = j.error;
+  for (let from = 0; !error; from += 1000) {
+    const p = await db.from('progress').select().order('po').order('stage_order').order('size_order').range(from, from + 999);
+    error = p.error;
+    all.push(...(p.data || []));
+    if (!p.data || p.data.length < 1000) break;
+  }
+  if (run !== latest) return;
+  if (error) return $('error').textContent = 'Could not load: ' + error.message;
+  jobs = j.data; rows = all; render();
+}
+
+async function save(fn, args) {
+  const { error } = await db.rpc(fn, args);
+  $('error').textContent = error ? 'Not saved: ' + error.message : '';
+  load();
+}
+
+function summary(job) {
+  const mine = rows.filter(r => r.po === job.po);
+  const stages = [...new Set(mine.map(r => r.stage))];
+  const last = mine.filter(r => r.stage === stages.at(-1));
+  const shipped = last.length > 0 && last.every(r => r.done === r.ordered);
+  const open = stages.find(s => mine.some(r => r.stage === s && r.done < r.ordered));
+  const today = new Date().toLocaleDateString('en-CA');
+  const alerts = [];
+  if (!shipped && job.due && job.due < today) alerts.push(['bad', `Past ship date (${job.due})`]);
+  if (!shipped && job.due === today) alerts.push(['bad', 'Ships today']);
+  if (!shipped && !job.ship_info_received) alerts.push(['', 'Waiting on split-ship info']);
+  if (!job.sample_approved && mine.some(r => r.stage !== 'Receiving' && r.done)) alerts.push(['', 'Work started without sample approval']);
+  const received = Object.fromEntries(mine.filter(r => r.stage === stages[0]).map(r => [r.size, r.done]));
+  if (mine.some(r => r.done > (received[r.size] ?? 0))) alerts.push(['bad', 'A stage is checked off before receiving']);
+  return { mine, stages, shipped, alerts, status: shipped ? 'Shipped' : open || 'Complete', pct: sum(mine, 'ordered') ? sum(mine, 'done') / sum(mine, 'ordered') : 0, pieces: sum(last, 'ordered') };
+}
+
+function select(po) { editing = false; selected = po; history.replaceState(null, '', '?po=' + encodeURIComponent(po)); render(); }
+
+function check(label, checked, onChange) {
+  const box = el('input'); box.type = 'checkbox'; box.checked = checked; box.ariaLabel = label;
+  box.onchange = () => { box.disabled = true; onChange(box.checked); };
+  return box;
+}
+
+// Tap a count to type the total pieces done so far.
+function count(r) {
+  const tap = el('button', `${r.done}/${r.ordered}`, 'count');
+  tap.ariaLabel = `Edit ${r.stage} ${r.size} count, ${r.done} of ${r.ordered}`;
+  tap.onclick = () => {
+    const input = el('input'); input.type = 'number'; input.min = 0; input.max = r.ordered; input.value = r.done;
+    input.ariaLabel = `${r.stage} ${r.size} pieces done`;
+    let closed = false;
+    const close = keep => {
+      if (closed) return;
+      closed = true; editing = false;
+      const n = Number(input.value);
+      const now = rows.find(x => x.po === r.po && x.stage === r.stage && x.size === r.size);
+      const valid = input.value !== '' && Number.isInteger(n) && n >= 0 && n <= r.ordered;
+      if (keep && !valid) $('error').textContent = `Enter a whole number from 0 to ${r.ordered}.`;
+      if (keep && valid && now && n !== r.done) save('add_count', { p_po: r.po, p_stage: r.stage, p_size: r.size, p_delta: n - now.done });
+      else render();
+    };
+    input.onkeydown = e => { if (e.key === 'Enter') close(true); if (e.key === 'Escape') close(false); };
+    input.onblur = () => setTimeout(() => close(true), 150);
+    editing = true; tap.replaceWith(input); input.select();
+  };
+  return tap;
+}
+
+function render() {
+  const data = jobs.map(job => ({ job, ...summary(job) }));
+  const open = data.filter(d => !d.shipped);
+  $('stats').replaceChildren(...[
+    ['Open jobs', open.length], ['Open pieces', sum(open, 'pieces')],
+    ['Past ship date', open.filter(d => d.alerts.some(a => a[1].startsWith('Past'))).length],
+    ['Shipped jobs', data.length - open.length]
+  ].map(([label, n]) => { const c = el('div', '', 'card'); c.append(el('b', n), el('span', label)); return c; }));
+
+  const alerts = data.flatMap(d => d.alerts.map(([cls, text]) => {
+    const a = el('div', `PO ${d.job.po}: ${text}`, 'alert ' + cls); a.onclick = () => select(d.job.po); return a;
+  }));
+  $('alerts').replaceChildren(...(alerts.length ? alerts : [el('small', 'No alerts.')]));
+
+  const current = data.find(d => d.job.po === selected) || open[0] || data[0];
+  $('list').replaceChildren(...data.map(d => {
+    const item = el('div', '', 'job' + (d === current ? ' sel' : ''));
+    const bar = el('progress'); bar.value = d.pct;
+    item.append(el('b', 'PO ' + d.job.po), el('div', d.job.name), bar, el('small', `${d.status}, ${Math.round(d.pct * 100)}%`));
+    item.onclick = () => select(d.job.po);
+    return item;
+  }));
+  if (!current) return $('detail').replaceChildren(el('small', 'No jobs yet. Add one with po-agent.js.'));
+
+  if (editing) return; // don't wipe a count someone is typing
+  const { job, mine, stages } = current;
+  const flags = el('div', '', 'flags');
+  for (const [key, text] of [['sample_approved', 'Sample approved'], ['ship_info_received', 'Split-ship info received']]) {
+    const label = el('label');
+    label.append(check(text, job[key], v => save('set_flag', { p_po: job.po, p_flag: key, p_value: v })), text);
+    flags.append(label);
+  }
+  const sizes = [...new Set(mine.map(r => r.size))];
+  const table = el('table'), head = table.insertRow();
+  head.append(el('th', 'Stage'), ...sizes.map(s => {
+    const th = el('th', s); th.append(el('br'), el('small', mine.find(r => r.size === s).ordered)); return th;
+  }));
+  for (const stage of stages) {
+    const tr = table.insertRow();
+    tr.insertCell().textContent = stage;
+    for (const size of sizes) {
+      const r = mine.find(x => x.stage === stage && x.size === size), td = tr.insertCell();
+      if (!r) continue;
+      const done = r.done === r.ordered;
+      const box = check(`${stage} ${size}`, done, v => save('add_count', { p_po: r.po, p_stage: r.stage, p_size: r.size, p_delta: v ? r.ordered : -r.ordered }));
+      box.indeterminate = r.done > 0 && !done;
+      td.className = done ? 'ok' : ''; td.append(box, count(r));
+    }
+  }
+  const wrap = el('div', '', 'scroll'); wrap.append(table);
+  $('detail').replaceChildren(el('h2', 'PO ' + job.po), el('div', job.name + (job.due ? `, ship date ${job.due}` : '')), flags, wrap);
+}
+
+db.channel('floor')
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'jobs' }, load)
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'progress' }, load)
+  .subscribe(status => {
+    $('conn').textContent = status === 'SUBSCRIBED' ? 'Live' : 'Offline, reconnecting';
+    if (status === 'SUBSCRIBED') load();
+  });
+setInterval(load, 600000);
+load();
+</script>
+</body>
+</html>
